@@ -1,0 +1,10 @@
+caracteristica,S vs N,S sentido,V vs N,V sentido,F vs N,F sentido
+prematuridad,0.757,menor,0.927,menor,0.517,menor
+pausa_siguiente,0.62,mayor,0.83,mayor,0.625,menor
+anchura_qrs_ms,0.711,menor,0.904,mayor,0.658,mayor
+amplitud_qrs,0.727,menor,0.612,mayor,0.822,mayor
+corr_dominante,0.652,menor,0.984,menor,0.878,menor
+f_centroide,0.625,mayor,0.952,menor,0.797,menor
+fraccion_5_15Hz,0.566,menor,0.879,menor,0.751,menor
+curtosis,0.677,menor,0.93,menor,0.708,menor
+asimetria,0.698,menor,0.865,menor,0.641,menor

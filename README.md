@@ -7,8 +7,9 @@ Trabajo de la asignatura **Señales y Sistemas** (curso 2026–2027), propuesta 
 ```
 ├── docs/          Enunciado y artículos de referencia
 ├── datos/         Registros de PhysioNet (mitdb y nsrdb), descargados con wfdb
-├── src/ecg.py     Funciones comunes: carga, agrupación en clases AAMI, gráficas
-├── notebooks/     Un notebook por etapa del análisis
+├── src/
+│   ├── ecg.py         Funciones comunes: carga, filtrado, segmentación, gráficas
+│   └── notebooks/     Un notebook por etapa del análisis
 └── informe/       Figuras y tablas generadas por los notebooks, e informe final
 ```
 
@@ -17,11 +18,11 @@ Trabajo de la asignatura **Señales y Sistemas** (curso 2026–2027), propuesta 
 | Notebook | Contenido |
 |---|---|
 | `01_carga_datos.ipynb` | Descarga, carga de registros, clases AAMI y tablas resumen |
-| `02_preprocesamiento.ipynb` | Espectro, artefactos y diseño de filtros *(pendiente)* |
-| `03_segmentacion_latidos.ipynb` | Segmentación en latidos y análisis por clase *(pendiente)* |
-| `04_caracteristicas.ipynb` | Características y comparación entre clases *(pendiente)* |
+| `02_preprocesamiento.ipynb` | Periodogramas, artefactos (deriva, red de 60 Hz), diseño y validación de filtros |
+| `03_segmentacion_latidos.ipynb` | Segmentación en latidos; forma, ritmo (RR, Poincaré, autocorrelación) y espectro por clase |
+| `04_caracteristicas.ipynb` | Características por latido, estadísticas por clase, poder discriminante y regla sencilla |
 
-Se ejecutan en orden desde la carpeta `notebooks/`. Las figuras y tablas se guardan automáticamente en `informe/`.
+Están en `src/notebooks/` y se ejecutan en orden. Las figuras y tablas se guardan automáticamente en `informe/`.
 
 ## Instalación
 
