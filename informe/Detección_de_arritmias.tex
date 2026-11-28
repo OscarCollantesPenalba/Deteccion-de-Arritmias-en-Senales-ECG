@@ -1,0 +1,619 @@
+\documentclass[11pt, a4paper]{article}
+
+\usepackage[a4paper, margin=2.5cm]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[spanish]{babel}
+\usepackage{enumitem}
+\setlist[itemize]{label=-}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{amsmath}
+\definecolor{accent}{RGB}{25, 65, 115}
+\usepackage[colorlinks=true, linkcolor=accent, urlcolor=accent]{hyperref}
+
+\setlength{\parskip}{0.55em}
+\setlength{\parindent}{0pt}
+
+\title{\textbf{Proyecto 5: Detección de Arritmias en Señales ECG}\\[0.3em]
+\large Señales y Sistemas}
+\author{David González Ricart y Óscar Collantes Peñalba}
+\date{Curso 2026--2027}
+
+\begin{document}
+
+\maketitle
+
+\section*{Introducción y objetivos}
+\addcontentsline{toc}{section}{Introducción y objetivos}
+
+Este trabajo aborda el análisis de señales de electrocardiograma (ECG) con el objetivo de identificar características útiles para la detección de arritmias, siguiendo la propuesta 5 de la asignatura \emph{Señales y Sistemas}. Concretamente, se persiguen los siguientes objetivos:
+
+\begin{enumerate}
+    \item Desarrollar una comprensión de las características principales de las señales ECG: su origen fisiológico, su morfología característica (P-QRS-T) y las diferencias entre un registro clínico estándar y los registros de las bases de datos empleadas.
+    \item Reconocer la utilidad de los análisis básicos en el tiempo y en la frecuencia —periodograma, espectrograma, autocorrelación y FFT— para identificar características que permitan detectar e identificar arritmias.
+    \item Reconocer la utilidad de los métodos de procesamiento de señales aplicados a datos biomédicos, valorando tanto su potencial como sus limitaciones (dependencia del paciente, necesidad de evaluar con registros no usados en el ajuste, etc.).
+\end{enumerate}
+
+Para ello se trabaja con los registros de las bases \textbf{MIT-BIH Arrhythmia Database} (\emph{mitdb}) y \textbf{MIT-BIH Normal Sinus Rhythm Database} (\emph{nsrdb}), descargados y cargados con la librería \texttt{wfdb} de Python, siguiendo las sugerencias del enunciado: se excluyen los registros con marcapasos, se agrupan las anotaciones originales en las cinco clases AAMI (N, S, V, F y Q) y se analizan las señales mediante las técnicas vistas en la asignatura (periodogramas, espectrogramas, autocorrelación y FFT), tanto a nivel cualitativo (identificación visual de artefactos y diferencias de morfología) como cuantitativo (estadísticas por clase y poder discriminante de cada característica).
+
+El resto del documento se organiza como sigue: la Sección~\ref{sec:marco_teorico} presenta el marco teórico de la señal ECG; la Sección~\ref{sec:preprocesamiento} aborda la identificación de artefactos y el diseño de los filtros; la Sección~\ref{sec:segmentacion} describe la segmentación en latidos y compara las clases en el dominio del tiempo y de la frecuencia; y la Sección~\ref{sec:caracteristicas} calcula un conjunto de características por latido, evalúa su poder discriminante y propone una regla de decisión sencilla evaluada con pacientes distintos de los usados para su ajuste.
+
+\section{Marco teórico y comprensión de la señal ECG}
+\label{sec:marco_teorico}
+
+Un electrocardiograma (ECG) es el registro temporal de la actividad eléctrica generada por el músculo cardíaco durante su funcionamiento. Desde la perspectiva de \emph{Señales y Sistemas}, un ECG en condiciones normales puede modelarse como una señal \textbf{cuasi-periódica}: repite un patrón morfológico reconocible en cada latido, aunque con ligeras variaciones fisiológicas en el periodo entre ciclos consecutivos. Comprender el origen fisiológico de esta forma de onda resulta fundamental para interpretar posteriormente tanto las representaciones en el dominio del tiempo como el contenido espectral de la señal.
+
+\subsection{Morfología de un latido normal (P-QRS-T)}
+
+El fragmento de señal correspondiente a un ciclo cardíaco completo se divide en tres partes bien diferenciadas, cada una asociada a una fase concreta de la propagación del impulso eléctrico en el corazón:
+
+\begin{itemize}
+    \item \textbf{Onda P:} registra la actividad eléctrica a través de las cavidades superiores del corazón (las aurículas).
+    \item \textbf{Complejo QRS:} refleja el movimiento rápido de los impulsos eléctricos a través de las cavidades inferiores del corazón (los ventrículos).
+    \item \textbf{Onda T:} muestra el momento en que las cavidades inferiores se restablecen eléctricamente (repolarización) y se preparan para la siguiente contracción muscular.
+\end{itemize}
+
+El Cuadro~\ref{tab:morfologia_ecg} resume la correspondencia entre cada componente fisiológico y su comportamiento característico como señal discreta.
+
+\begin{table}[htbp]
+\centering
+\caption{Componentes principales de un latido normal en una señal ECG y su perfil desde el procesamiento de señales.}
+\label{tab:morfologia_ecg}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{>{\bfseries}l X X}
+\toprule
+Componente & \textbf{Actividad fisiológica} & \textbf{Perfil como señal} \\
+\midrule
+Onda P & Despolarización de las aurículas (cavidades superiores). & Pequeña amplitud, forma redondeada y bajo contenido en frecuencia. \\
+Complejo QRS & Propagación del impulso por los ventrículos (cavidades inferiores). & Pico muy pronunciado (especialmente la onda R), corta duración y mayor energía en frecuencias medias-altas. \\
+Onda T & Restablecimiento eléctrico (repolarización) de los ventrículos. & Más ancha y suave que el complejo QRS, con menor pendiente y frecuencias más bajas. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+En el procesamiento digital de señales ECG, el \textbf{complejo QRS} actúa habitualmente como punto de referencia principal. Al tratarse del evento más abrupto y energético de cada ciclo, facilita la localización temporal de cada latido y permite medir la distancia entre picos consecutivos —el denominado \textbf{intervalo RR}—, a partir del cual se estima la frecuencia cardíaca y se evalúa la regularidad del ritmo.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{figuras/image-2-1024x712.png}
+    \caption{Morfología de un latido normal (ondas P, complejo QRS y onda T).}
+    \label{fig:morfologia_ecg}
+\end{figure}
+
+
+\subsection{ECG clínico estándar frente a los registros de MIT-BIH}
+
+Un electrocardiograma clínico convencional consta de \textbf{12 canales o derivaciones}, que ofrecen doce proyecciones espaciales distintas del vector eléctrico cardíaco. Por el contrario, los conjuntos de datos utilizados en este proyecto —\emph{MIT-BIH Arrhythmia Database} y \emph{MIT-BIH Normal Sinus Rhythm Database}— contienen registros de larga duración compuestos únicamente por \textbf{2 canales}, acompañados de anotaciones sobre la naturaleza de cada latido.
+
+Esta diferencia condiciona directamente el enfoque metodológico del trabajo:
+\begin{itemize}
+    \item Al tratarse de registros ambulatorios prolongados, se reduce la cobertura espacial (menor número de derivaciones) para ganar duración temporal, lo que permite capturar episodios de arritmia que aparecen de manera esporádica.
+    \item Al disponer de dos canales, el análisis se centra en seleccionar el canal que ofrezca una mejor relación señal-ruido y mayor claridad en el complejo QRS, extrayendo información discriminativa a partir de su morfología y de su comportamiento temporal y frecuencial.
+\end{itemize}
+
+\subsection{Criterios clínicos y clasificación de arritmias}
+
+Para detectar posibles anomalías cardíacas en un ECG, un especialista evalúa principalmente dos propiedades de la señal: la \textbf{regularidad} del ritmo y la \textbf{forma} (morfología) de los latidos. En términos de análisis de señales, las arritmias suelen manifestarse a través de tres tipos de alteraciones:
+
+\begin{enumerate}
+    \item \textbf{Alteraciones de la frecuencia cardíaca:} ritmos anormalmente lentos (bradicardia) o rápidos (taquicardia), reflejados en un alargamiento o acortamiento sostenido de los intervalos RR.
+    \item \textbf{Pérdida de regularidad:} variaciones bruscas o irregulares en la separación temporal entre latidos consecutivos (por ejemplo, latidos adelantados o ritmos caóticos). Este comportamiento es especialmente detectable mediante la autocorrelación y el estudio estadístico de los intervalos RR.
+    \item \textbf{Cambios morfológicos:} ausencia o deformación de la onda P y, de forma muy destacada, complejos QRS inusualmente anchos o invertidos. El ensanchamiento del complejo QRS modifica además su distribución espectral, desplazando parte de la energía hacia frecuencias más bajas.
+\end{enumerate}
+
+Con el fin de estructurar el análisis y facilitar la comparación estadística entre condiciones, las anotaciones originales de la base de datos MIT-BIH se agrupan en \textbf{cinco clases generales}:
+
+\begin{itemize}
+    \item \textbf{Latidos normales:} siguen el recorrido eléctrico habitual del corazón, manteniendo una morfología P-QRS-T y una regularidad estándar.
+    \item \textbf{Ectópicos supraventriculares:} se originan en un foco anómalo situado por encima de los ventrículos. Suelen aparecer de forma prematura (alterando la regularidad del intervalo RR), aunque generalmente conservan un complejo QRS estrecho.
+    \item \textbf{Ectópicos ventriculares:} nacen directamente en los ventrículos. Debido a que el impulso se propaga más lentamente por el tejido ventricular, generan complejos QRS notablemente más anchos y deformados, lo que los hace distinguibles tanto en el dominio del tiempo como en el de la frecuencia.
+    \item \textbf{Fusiones:} ocurren cuando coinciden casi simultáneamente un latido normal y un latido ventricular, dando lugar a una forma de onda híbrida o intermedia.
+    \item \textbf{No clasificables:} latidos cuya morfología no encaja de manera clara en ninguna de las categorías anteriores o que presentan una contaminación severa por artefactos.
+\end{itemize}
+
+\subsection{Exclusión de registros con marcapasos}
+
+Siguiendo las recomendaciones del enunciado del proyecto, se excluyen del estudio los registros correspondientes a individuos portadores de marcapasos (registros \textbf{102, 104, 107 y 217}). Los marcapasos inyectan pulsos eléctricos artificiales para estimular el músculo cardíaco; dichos impulsos alteran tanto la morfología fisiológica natural del latido como el contenido en frecuencia de la señal, lo que introduce patrones ajenos a las arritmias naturales y dificulta una comparación homogénea entre clases.
+
+\section{Preprocesamiento y filtrado de la señal}
+\label{sec:preprocesamiento}
+
+Antes de analizar la morfología o el ritmo de los latidos es necesario eliminar los artefactos que contamina la señal ECG sin deformar la información fisiológica de interés. Todo el análisis de esta sección se realiza sobre la derivación \textbf{MLII} de la base \emph{mitdb}, elegida por nombre de canal (en el registro 114 el orden de los canales está invertido: \texttt{V5, MLII}).
+
+\subsection{Contenido espectral del ECG y artefactos}
+
+La Tabla~\ref{tab:bandas_ecg} resume, de forma orientativa, en qué banda de frecuencias se sitúa cada componente de interés y cada artefacto típico.
+
+\begin{table}[htbp]
+\centering
+\caption{Contenido en frecuencia del ECG y de los artefactos habituales.}
+\label{tab:bandas_ecg}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{>{\bfseries}l l X}
+\toprule
+Componente & Banda & Origen \\
+\midrule
+Deriva de línea base & $<0{,}5\text{--}1$ Hz & Respiración, movimiento, contacto de los electrodos \\
+Ondas P y T & $\sim 0{,}5\text{--}10$ Hz & Actividad auricular / repolarización ventricular \\
+Complejo QRS & $\sim 5\text{--}15$ Hz (armónicos hasta $\sim$40 Hz) & Activación ventricular \\
+Interferencia de red & 60 Hz & Red eléctrica (registros adquiridos en EE.\,UU.) \\
+Ruido muscular (EMG) & $>\sim$20 Hz, banda ancha & Contracción de músculos esqueléticos \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Para caracterizar el espectro se emplea el \textbf{periodograma de Welch} (\texttt{scipy.signal.welch}), que promedia los periodogramas de varios tramos de la señal y reduce así la varianza de la estimación. Con un segmento de 4096 muestras a 360 Hz la resolución espectral es $\Delta f = f_s/N \approx 0{,}088$ Hz, suficiente para separar la deriva (por debajo de 0,5 Hz) del resto del espectro.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\linewidth]{figuras/02_periodograma_100_sin_filtrar.png}
+    \caption{Periodograma de Welch del registro 100 (MLII) sin filtrar.}
+    \label{fig:periodograma_100}
+\end{figure}
+
+En el periodograma del registro 100 (Figura~\ref{fig:periodograma_100}) se observan picos estrechos y equiespaciados a bajas frecuencias: son los armónicos de la frecuencia cardíaca ($\sim$1,25 Hz, equivalente a unos 75 lat/min), consecuencia de que el ECG es una señal cuasi-periódica —igual que una señal periódica tiene coeficientes de Fourier solo en múltiplos de su frecuencia fundamental $f_0$—. A partir de unos 40 Hz la energía cae varios órdenes de magnitud, y aparecen además dos picos estrechos a 60 Hz (red eléctrica) y 120 Hz (su segundo armónico). El primer pico del periodograma coincide, como cabía esperar, con la frecuencia cardíaca obtenida a partir de las anotaciones de latido del registro.
+
+\subsection{Artefactos presentes en cada registro}
+
+Para cuantificar, registro a registro, la importancia de cada artefacto se calculan cuatro indicadores a partir del periodograma de cada señal: el porcentaje de potencia por debajo de 0,5 Hz (deriva), el porcentaje de potencia entre 5 y 15 Hz (banda del QRS, la que interesa conservar), el porcentaje de potencia por encima de 40 Hz (ruido de alta frecuencia) y la altura del pico a 60 Hz respecto a la mediana de sus frecuencias vecinas, en dB.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/02_artefactos_por_registro.png}
+    \caption{Porcentaje de potencia por debajo de 0,5 Hz y pico de 60 Hz (dB) en los 44 registros de \emph{mitdb} sin marcapasos.}
+    \label{fig:artefactos_registro}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/02_ejemplos_artefactos.png}
+    \caption{Ejemplo del registro más afectado por la deriva de línea base (arriba) y del más afectado por la interferencia de red (abajo), en el dominio del tiempo y de la frecuencia.}
+    \label{fig:ejemplos_artefactos}
+\end{figure}
+
+El análisis de los 44 registros muestra que la \textbf{deriva de línea base} es, de media, el artefacto con más energía: un 14\,\% de la potencia se concentra por debajo de 0,5 Hz, llegando hasta un 60\,\% en el registro más afectado. La \textbf{interferencia de red} aparece como un pico estrecho a 60 Hz en 25 de los 44 registros (hasta 27 dB sobre las frecuencias vecinas), aunque con muy poca energía asociada. El \textbf{ruido de alta frecuencia} (por encima de 40 Hz) es, en cambio, poco relevante: en ningún registro supera el 1,5\,\% de la potencia total.
+
+Como los artefactos no son estacionarios —dependen de la respiración y el movimiento del paciente—, el espectrograma permite ver cómo cambian a lo largo del tiempo (Figura~\ref{fig:espectrograma_deriva}): las bandas horizontales hacia 1,2 Hz y sus múltiplos corresponden a los armónicos del ritmo cardíaco, mientras que la energía por debajo de 0,5 Hz aparece y desaparece de forma irregular.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\linewidth]{figuras/02_espectrograma_deriva.png}
+    \caption{Espectrograma (STFT, ventanas de 10 s, solapamiento del 90\,\%) del registro con mayor deriva de línea base.}
+    \label{fig:espectrograma_deriva}
+\end{figure}
+
+\subsection{Diseño de los filtros}
+
+A partir de este análisis se diseña una cadena de filtrado que elimine la deriva y el ruido de alta frecuencia sin deformar las ondas P, QRS y T (Tabla~\ref{tab:filtros}).
+
+\begin{table}[htbp]
+\centering
+\caption{Filtros diseñados para el preprocesamiento de la señal ECG.}
+\label{tab:filtros}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{>{\bfseries}l l l X}
+\toprule
+Filtro & Tipo & Parámetros & Elimina \\
+\midrule
+Paso alto & Butterworth, orden 2 & $f_c = 0{,}5$ Hz & Deriva de línea base y componente continua \\
+Paso bajo & Butterworth, orden 4 & $f_c = 40$ Hz & Ruido muscular e interferencia de red \\
+Notch (alternativa) & IIR de 2.\textsuperscript{o} orden & $f_0 = 60$ Hz, $Q=30$ & Solo la interferencia de red \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Las decisiones de diseño se justifican como sigue:
+
+\begin{itemize}
+    \item \textbf{Butterworth:} su respuesta es plana en la banda de paso, por lo que no altera la amplitud de las componentes que se desean conservar.
+    \item \textbf{Secciones de segundo orden (SOS):} con $f_c = 0{,}5$ Hz y $f_s = 360$ Hz los polos del filtro quedan muy próximos a $z=1$, y la forma directa en coeficientes $(b,a)$ presenta problemas numéricos de estabilidad; las SOS evitan este problema.
+    \item \textbf{Filtrado de fase cero (\texttt{sosfiltfilt}):} la señal se filtra hacia delante y hacia atrás, de modo que la respuesta resultante es $|H(e^{j\omega})|^2$ con fase nula. Esto evita cualquier retardo o distorsión de fase, de forma que los picos R no se desplazan y el QRS no se deforma. Como contrapartida, el filtro deja de ser causal, lo cual no supone un problema al trabajar con registros ya grabados.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/02_respuesta_filtros.png}
+    \caption{Respuesta en frecuencia de los filtros paso alto (0,5 Hz), paso bajo (40 Hz) y notch (60 Hz).}
+    \label{fig:respuesta_filtros}
+\end{figure}
+
+El paso bajo de 40 Hz, aplicado con \texttt{sosfiltfilt}, atenúa por sí solo la componente de 60 Hz en torno a 32 dB, por lo que el filtro \emph{notch} resulta redundante salvo que se desee conservar información por encima de 40 Hz.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\linewidth]{figuras/02_causal_vs_fase_cero.png}
+    \caption{Efecto de la fase del filtro: filtrado causal (\texttt{sosfilt}) frente a filtrado de fase cero (\texttt{sosfiltfilt}) sobre el registro 100.}
+    \label{fig:causal_vs_fase_cero}
+\end{figure}
+
+Comparando el filtrado causal con el de fase cero (Figura~\ref{fig:causal_vs_fase_cero}) se comprueba que, con el filtrado causal, el pico R se retrasa una mediana de unos 11 ms y el complejo QRS se deforma ligeramente; con \texttt{sosfiltfilt} el desplazamiento del pico R es nulo.
+
+\subsubsection{Elección de la frecuencia de corte del paso alto}
+
+Una frecuencia de corte del paso alto demasiado elevada elimina mejor la deriva, pero también deforma el segmento ST y la onda T, que contienen componentes de muy baja frecuencia.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\linewidth]{figuras/02_corte_paso_alto.png}
+    \caption{Latido normal medio del registro 100 según distintas frecuencias de corte del paso alto.}
+    \label{fig:corte_paso_alto}
+\end{figure}
+
+Con cortes de 0,05, 0,5 y 1 Hz el latido medio apenas cambia; con 2 Hz el segmento ST comienza a desplazarse, y con 5 Hz la deformación es evidente (la onda T casi desaparece y aparecen ondas negativas a ambos lados del QRS). Se elige \textbf{0,5 Hz} como compromiso entre eliminar la deriva y preservar la forma del latido.
+
+\subsection{Resultado del preprocesamiento}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/02_antes_despues_filtrado.png}
+    \caption{Señal original y filtrada (paso alto 0,5 Hz + paso bajo 40 Hz, fase cero), en el tiempo y en frecuencia, para los registros con más deriva y con más interferencia de red.}
+    \label{fig:antes_despues_filtrado}
+\end{figure}
+
+Para comprobar que el filtrado no distorsiona la información útil, se compara la amplitud pico a pico del complejo QRS (en una ventana de $\pm 60$ ms respecto al pico R) antes y después de filtrar, para latidos normales (N), supraventriculares (S) y ventriculares (V) de varios registros. El cociente de amplitudes se mantiene entre el 95\,\% y el 101\,\% del valor original en las tres clases, lo que confirma que la cadena de filtros elegida conserva adecuadamente el complejo QRS.
+
+\subsection{Extensión a la base de ritmo sinusal normal (nsrdb)}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\linewidth]{figuras/02_periodograma_nsrdb.png}
+    \caption{Periodograma antes y después de filtrar de un registro de \emph{nsrdb} (128 Hz).}
+    \label{fig:periodograma_nsrdb}
+\end{figure}
+
+La base \emph{nsrdb} está muestreada a 128 Hz, por lo que la frecuencia de Nyquist es 64 Hz: el paso bajo de 40 Hz sigue siendo válido, y se recalculan únicamente los coeficientes de los filtros para la nueva $f_s$, manteniendo la misma cadena de preprocesamiento en las dos bases de datos.
+
+\subsubsection{Conclusiones del preprocesamiento}
+
+\begin{itemize}
+    \item El artefacto dominante es la deriva de línea base (14\,\% de potencia media por debajo de 0,5 Hz, hasta 60\,\% en el peor caso); la interferencia de red aparece en 25 de los 44 registros, y el ruido de alta frecuencia es siempre inferior al 1,5\,\% de la potencia.
+    \item Se adopta la cadena paso alto Butterworth 0,5 Hz (orden 2) + paso bajo Butterworth 40 Hz (orden 4), en SOS y con filtrado de fase cero (\texttt{sosfiltfilt}).
+    \item El filtro \emph{notch} de 60 Hz resulta innecesario, ya que el paso bajo atenúa suficientemente esa componente.
+    \item El corte de 0,5 Hz en el paso alto elimina la deriva sin deformar el segmento ST ni la onda T.
+    \item La amplitud del QRS se conserva entre el 95\,\% y el 101\,\% tras el filtrado, en latidos N, S y V.
+    \item La misma cadena de filtros es válida para \emph{nsrdb} (128 Hz), ya que 40 Hz está por debajo de su frecuencia de Nyquist (64 Hz).
+\end{itemize}
+
+\section{Segmentación en latidos y análisis por clase}
+\label{sec:segmentacion}
+
+\subsection{Segmentación}
+
+Para cada latido anotado se realiza el siguiente proceso: (1) se reajusta la posición anotada al pico R real, buscando el máximo de $|x[n]|$ en una ventana de $\pm 50$ ms alrededor de la anotación; (2) se recorta una ventana de $-250$ ms a $+450$ ms respecto al pico R, que contiene la onda P, el complejo QRS y la onda T de un único latido; (3) se calculan los intervalos RR de cada latido: el anterior ($RR_{\text{prev}}$), el siguiente ($RR_{\text{next}}$) y un ritmo de referencia local ($RR_{\text{local}}$), definido como la mediana de los intervalos RR de los latidos normales próximos.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\linewidth]{figuras/03_alineacion_latidos.png}
+    \caption{Latidos superpuestos alineados en la anotación original frente a alineados en el pico R reajustado (registro de \emph{nsrdb}).}
+    \label{fig:alineacion_latidos}
+\end{figure}
+
+En \emph{nsrdb} la anotación cae de forma sistemática antes del pico R real y con cierta dispersión; sin reajuste, el latido medio resultante tiene un pico R más bajo y más ancho de lo real. En \emph{mitdb} las anotaciones ya están prácticamente sobre el pico, pero el reajuste se aplica igualmente para mantener el mismo criterio en ambas bases. Tras este proceso se obtienen en torno a 100\,700 latidos de \emph{mitdb} de las clases N, S, V y F (se descartan 15 latidos de la clase Q), en ventanas de 700 ms.
+
+\subsection{Forma del latido por clase}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/03_forma_por_clase_todos.png}
+    \caption{Latidos individuales (200 por clase) y mediana de cada clase, con todos los registros mezclados.}
+    \label{fig:forma_todos}
+\end{figure}
+
+Al mezclar latidos de muchos pacientes, la forma ``media'' de cada clase es en realidad una mezcla de morfologías distintas, ya que cada paciente tiene su propio latido característico. Por ello, la comparación resulta mucho más informativa \textbf{dentro de un mismo registro}:
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/03_forma_por_clase_registros.png}
+    \caption{Mediana y rango intercuartílico de cada clase presente en un mismo registro.}
+    \label{fig:forma_registros}
+\end{figure}
+
+\begin{itemize}
+    \item \textbf{S frente a N} (registros 100 y 232): el complejo QRS es prácticamente idéntico, porque la activación ventricular sigue la vía normal de conducción; las diferencias aparecen en la onda P y en que la onda T del latido previo puede invadir la ventana, ya que el latido S llega antes de tiempo.
+    \item \textbf{V frente a N} (registros 119 y 208): el QRS es notablemente más ancho y de mayor amplitud, con una onda T de gran tamaño y polaridad opuesta.
+    \item \textbf{F} (registro 208): forma intermedia entre N y V, coherente con tratarse de la fusión de ambos latidos.
+\end{itemize}
+
+\subsection{Ritmo: intervalos RR}
+
+\subsubsection{Prematuridad}
+
+El cociente $RR_{\text{prev}}/RR_{\text{local}}$ compara el tiempo transcurrido desde el latido anterior con el ritmo habitual del paciente en ese instante: un latido a su tiempo tiene un cociente próximo a 1, y un latido prematuro, un cociente inferior a 1.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/03_prematuridad_por_clase.png}
+    \caption{Distribución de la prematuridad ($RR_{\text{prev}}/RR_{\text{local}}$) por clase.}
+    \label{fig:prematuridad}
+\end{figure}
+
+Las medianas de prematuridad por clase son: N $\approx 1{,}00$, S $\approx 0{,}96$ (con bastante dispersión), V $\approx 0{,}75$ y F $\approx 1{,}00$. Los latidos S y, sobre todo, V muestran una prematuridad claramente menor que los normales, mientras que los F apenas se adelantan.
+
+\subsubsection{Pausa compensadora}
+
+Tras un latido prematuro se produce una pausa, cuya duración depende del origen del latido: en los \textbf{ventriculares}, el impulso no suele alcanzar el nodo sinusal, que sigue a su propio ritmo, de modo que la pausa es \emph{completa} ($RR_{\text{prev}} + RR_{\text{next}} \approx 2\,RR_{\text{local}}$); en los \textbf{supraventriculares}, el impulso sí reinicia el nodo sinusal, por lo que la pausa es \emph{incompleta}.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/03_pausa_compensadora.png}
+    \caption{Cociente $(RR_{\text{prev}}+RR_{\text{next}})/(2\,RR_{\text{local}})$ en latidos prematuros aislados, global y por registro.}
+    \label{fig:pausa}
+\end{figure}
+
+Mezclando todos los registros la diferencia entre S y V se diluye, pero al calcular la mediana \textbf{registro a registro} aparece el patrón esperado por la teoría clínica: en los latidos V la mediana por registro se sitúa casi siempre cerca de 1 (pausa completa), mientras que en los S queda por debajo (pausa incompleta). Los registros con latidos V y pausa incompleta corresponden, en su mayoría, a registros con fibrilación auricular o rachas de bigeminismo, donde no existe un ritmo sinusal de fondo regular y el concepto de pausa compensadora pierde sentido.
+
+\subsubsection{Diagrama de Poincaré}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/03_poincare.png}
+    \caption{Diagrama de Poincaré ($RR_n$ frente a $RR_{n+1}$) de un registro de \emph{nsrdb} y de tres registros de \emph{mitdb}.}
+    \label{fig:poincare}
+\end{figure}
+
+Un ritmo regular forma una nube compacta sobre la diagonal; los latidos prematuros generan nubes separadas (un RR corto seguido de un RR largo), lo que permite distinguir visualmente registros con ritmo casi normal de registros con numerosas arritmias.
+
+\subsubsection{Variabilidad del ritmo cardíaco (HRV)}
+
+Se calculan, para cada registro, la frecuencia cardíaca media, la \textbf{SDNN} (desviación típica de los intervalos RR, que mide la variabilidad global) y la \textbf{RMSSD} (raíz cuadrática media de las diferencias entre RR consecutivos, sensible a los cambios latido a latido).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\linewidth]{figuras/03_variabilidad_rr.png}
+    \caption{SDNN y RMSSD agrupadas según el porcentaje de latidos anómalos de cada registro, junto con los registros de \emph{nsrdb}.}
+    \label{fig:variabilidad_rr}
+\end{figure}
+
+La RMSSD crece de forma clara con la proporción de latidos anómalos del registro: su mediana pasa de unos 28 ms en los registros de \emph{nsrdb} y de unos 38 ms en los registros de \emph{mitdb} con menos del 1\,\% de latidos anómalos, a cerca de 270 ms en los registros con más de un 10\,\% de latidos anómalos.
+
+\subsection{Anotaciones de ritmo}
+
+Además de las anotaciones de latido, los ficheros \texttt{.atr} incluyen anotaciones de \textbf{ritmo}, que indican con qué patrón de fondo se registra cada tramo de la señal (ritmo sinusal normal, bradicardia sinusal, fibrilación/flúter auricular, bigeminismo o trigeminismo ventricular, taquicardia ventricular o supraventricular, entre otros). Calcular los minutos de cada ritmo por registro permite identificar, por ejemplo, qué registros contienen fibrilación auricular (203, 210, 219, 221, entre otros) o bigeminismo/trigeminismo (como el 119 o el 208), información que resulta útil para interpretar los resultados de las secciones anteriores.
+
+\subsection{Autocorrelación: regularidad del ritmo}
+
+La autocorrelación $R_{xx}[k] = \sum_n x[n]\,x[n+k]$ mide el parecido entre la señal y una versión desplazada $k$ muestras de sí misma. En un ECG, dominado por los complejos QRS, un ritmo \textbf{regular} produce un pico alto y estrecho cuando el desplazamiento coincide con el intervalo RR típico (y sus múltiplos); un ritmo \textbf{irregular} hace que ese pico se ensanche y pierda altura. Para que el resultado no dependa de un único tramo, se divide la señal filtrada en ventanas de 10 s, se calcula la autocorrelación de cada una mediante la FFT y se promedian, normalizando para que $R_{xx}[0]=1$.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\linewidth]{figuras/03_autocorrelacion.png}
+    \caption{Autocorrelación normalizada y promediada de cinco registros con distintos patrones de ritmo.}
+    \label{fig:autocorrelacion}
+\end{figure}
+
+En los registros con ritmo \textbf{regular} aparece un pico claro en el retardo correspondiente al intervalo RR típico. En un registro con \textbf{trigeminismo} ventricular, el pico más alto aparece en el retardo correspondiente al periodo del patrón repetitivo (N-N-V), no al de cada latido individual. En un registro con \textbf{fibrilación auricular} no aparece ningún pico secundario relevante, ya que el ritmo irregular impide que los QRS vuelvan a coincidir para ningún desplazamiento.
+
+\subsection{Contenido en frecuencia de cada clase}
+
+Para cada latido se calcula la FFT de su ventana (ventana de Hann, relleno de ceros hasta 1024 puntos), se normaliza su energía a 1 y se promedia por clase, de forma que se compara cómo se reparte la energía en frecuencia con independencia de la amplitud de cada latido.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\linewidth]{figuras/03_espectro_por_clase.png}
+    \caption{Espectro medio normalizado de los latidos de cada clase.}
+    \label{fig:espectro_clase}
+\end{figure}
+
+Los latidos \textbf{V} concentran su energía en frecuencias más bajas que los \textbf{N}: un QRS más ancho en el tiempo se corresponde con un espectro más estrecho en frecuencia, consecuencia de la propiedad de escalado de la transformada de Fourier ($x(t) \to x(t/a)$ con $a>1$ comprime el espectro hacia bajas frecuencias). Los latidos \textbf{S} presentan un espectro similar al de los N, ya que comparten el mismo QRS, mientras que los \textbf{F} quedan en una posición intermedia entre N y V. Con ventanas más cortas, el espectrograma permite seguir esta diferencia latido a latido, como se aprecia en el registro 119, con latidos ventriculares frecuentes (Figura~\ref{fig:espectrograma_119}).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/03_espectrograma_119.png}
+    \caption{Señal, anotaciones de latido y espectrograma de ventana corta del registro 119, con la frecuencia centroide superpuesta.}
+    \label{fig:espectrograma_119}
+\end{figure}
+
+\subsubsection{Conclusiones de la segmentación y el análisis por clase}
+
+\begin{itemize}
+    \item La \textbf{prematuridad} es la característica que mejor separa S y V de los N; los F apenas son prematuros.
+    \item La \textbf{pausa compensadora} es completa en los V e incompleta en los S cuando se analiza registro a registro, de acuerdo con la teoría clínica.
+    \item La \textbf{variabilidad del ritmo} (RMSSD) crece con la proporción de latidos anómalos del registro.
+    \item La \textbf{autocorrelación} distingue ritmos regulares, patrones repetitivos (bigeminismo/trigeminismo) y ritmos irregulares (fibrilación auricular).
+    \item Los latidos \textbf{V} concentran su energía en frecuencias más bajas que los N, debido a su QRS más ancho.
+\end{itemize}
+
+\section{Características y comparación entre clases}
+\label{sec:caracteristicas}
+
+\subsection{Características calculadas}
+
+Con el objetivo de que el procedimiento sea aplicable a un detector real (que no dispone de las etiquetas de clase), se calcula para cada latido un conjunto de características de ritmo, forma y frecuencia sin utilizar en ningún momento la anotación de clase; las anotaciones solo se emplean después, para agrupar los resultados y evaluarlos. La Tabla~\ref{tab:caracteristicas} resume las características consideradas.
+
+\begin{table}[htbp]
+\centering
+\caption{Características calculadas para cada latido.}
+\label{tab:caracteristicas}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\textwidth}{l >{\bfseries}l X X}
+\toprule
+Grupo & Característica & Definición & Qué se espera \\
+\midrule
+Ritmo & prematuridad & $RR_{\text{prev}}/RR_{\text{local,ciego}}$ & $<1$ en latidos prematuros (S, V) \\
+Ritmo & pausa\_siguiente & $RR_{\text{next}}/RR_{\text{local,ciego}}$ & $>1$ tras un latido prematuro \\
+Forma & anchura\_qrs\_ms & Intervalo donde se acumula del 10\,\% al 90\,\% de la energía de la derivada en $\pm 150$ ms del pico R & Mayor en V \\
+Forma & amplitud\_qrs & Valor pico a pico en $\pm 100$ ms del pico R (mV) & Mayor en V \\
+Forma & corr\_dominante & Correlación del QRS con el latido dominante del registro (mediana de todos sus latidos) & Próxima a 1 en latidos de forma habitual; baja en V \\
+Frecuencia & f\_centroide & Centro de masas del espectro del latido (0,5--40 Hz) & Menor en V \\
+Frecuencia & fraccion\_5\_15Hz & Fracción de energía del latido en la banda del QRS & Menor en V \\
+Estadística & curtosis & Curtosis de las muestras del latido & Alta si la energía se concentra en un pico estrecho (N) \\
+Estadística & asimetria & Asimetría de las muestras del latido & Depende de la polaridad del QRS \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+La anchura del QRS se estima de forma robusta a partir de la energía de su derivada: dado que el QRS es la parte del latido donde la señal cambia más deprisa, su energía instantánea $(x[n]-x[n-1])^2$ se concentra en ese intervalo, por lo que medir dónde se acumula el 80\,\% central de dicha energía permite estimar su duración sin necesidad de localizar exactamente el inicio y el final del complejo (no corresponde, por tanto, a la duración clínica exacta del QRS).
+
+\subsection{Estadísticas por clase}
+
+La Tabla~\ref{tab:estadisticas_clase} muestra la mediana y el rango intercuartílico (percentiles 25--75) de cada característica por clase, estadísticos robustos frente a las distribuciones asimétricas y los valores extremos presentes en los datos (latidos con ruido, pausas largas, etc.).
+
+\begin{table}[htbp]
+\centering
+\caption{Mediana [percentil 25 -- percentil 75] de cada característica por clase.}
+\label{tab:estadisticas_clase}
+\renewcommand{\arraystretch}{1.2}
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\bfseries}l X X X X}
+\toprule
+Característica & N & S & V & F \\
+\midrule
+prematuridad & 1,00 [0,98 -- 1,04] & 0,96 [0,79 -- 1,00] & 0,75 [0,66 -- 0,88] & 1,00 [0,98 -- 1,03] \\
+pausa\_siguiente & 1,00 [0,97 -- 1,03] & 1,01 [0,98 -- 1,15] & 1,27 [1,10 -- 1,41] & 0,98 [0,80 -- 1,01] \\
+anchura\_qrs\_ms & 36,1 [30,6 -- 47,2] & 27,8 [27,8 -- 33,3] & 83,3 [59,7 -- 100,0] & 44,4 [36,1 -- 58,3] \\
+amplitud\_qrs & 1,86 [1,40 -- 2,45] & 1,24 [1,06 -- 1,75] & 2,18 [1,69 -- 2,89] & 2,67 [2,46 -- 3,45] \\
+corr\_dominante & 0,99 [0,99 -- 1,00] & 0,99 [0,98 -- 0,99] & 0,62 [$-$0,61 -- 0,73] & 0,94 [0,85 -- 0,98] \\
+f\_centroide & 9,15 [7,10 -- 11,59] & 10,73 [9,28 -- 11,61] & 4,03 [3,59 -- 4,61] & 6,41 [5,06 -- 7,67] \\
+fraccion\_5\_15Hz & 0,45 [0,42 -- 0,50] & 0,45 [0,40 -- 0,48] & 0,21 [0,15 -- 0,29] & 0,39 [0,31 -- 0,43] \\
+curtosis & 10,83 [5,26 -- 15,44] & 5,48 [3,95 -- 9,63] & 1,82 [1,16 -- 3,22] & 6,35 [3,73 -- 8,15] \\
+asimetria & 3,00 [1,76 -- 3,66] & 1,52 [1,04 -- 2,76] & 0,97 [$-$0,93 -- 1,52] & 2,21 [1,82 -- 2,62] \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/04_caracteristicas_por_clase.png}
+    \caption{Distribución de cada característica por clase (diagramas de caja).}
+    \label{fig:caracteristicas_clase}
+\end{figure}
+
+\subsection{Poder discriminante de cada característica}
+
+Para cuantificar la capacidad de cada característica de separar, por sí sola, cada clase anómala (S, V, F) de los latidos normales, se emplea el \textbf{área bajo la curva ROC (AUC)}, calculada directamente a partir del estadístico $U$ de Mann--Whitney como $\text{AUC} = U/(n_1 n_2)$, sin necesidad de entrenar ningún modelo. Como solo interesa cuánto separa cada característica (en cualquier sentido), se define el \textbf{poder discriminante} como $\max(\text{AUC}, 1-\text{AUC})$, con valores entre 0,5 (no separa) y 1 (separación perfecta).
+
+\begin{table}[htbp]
+\centering
+\caption{Poder discriminante $\max(\text{AUC}, 1-\text{AUC})$ de cada característica frente a los latidos normales.}
+\label{tab:poder_discriminante}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{>{\bfseries}l X X X}
+\toprule
+Característica & S vs.\ N & V vs.\ N & F vs.\ N \\
+\midrule
+prematuridad & 0,757 & 0,927 & 0,517 \\
+pausa\_siguiente & 0,620 & 0,830 & 0,625 \\
+anchura\_qrs\_ms & 0,711 & 0,904 & 0,658 \\
+amplitud\_qrs & 0,727 & 0,612 & 0,822 \\
+corr\_dominante & 0,652 & 0,984 & 0,878 \\
+f\_centroide & 0,625 & 0,952 & 0,797 \\
+fraccion\_5\_15Hz & 0,566 & 0,879 & 0,751 \\
+curtosis & 0,677 & 0,930 & 0,708 \\
+asimetria & 0,698 & 0,865 & 0,641 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.6\linewidth]{figuras/04_poder_discriminante.png}
+    \caption{Mapa de calor del poder discriminante de cada característica para cada clase anómala.}
+    \label{fig:mapa_discriminante}
+\end{figure}
+
+Los latidos \textbf{V} son los más fáciles de reconocer: la correlación con el latido dominante (0,984), la frecuencia centroide (0,952), la curtosis (0,930), la prematuridad (0,927) y la anchura del QRS (0,904) los separan muy bien de los N. Los latidos \textbf{S}, al compartir el QRS con los N, solo se distinguen con claridad por el ritmo (prematuridad, 0,757). Los latidos \textbf{F} se identifican principalmente por su correlación con el latido dominante (0,878), un resultado coherente con tratarse de una forma intermedia entre N y V; no obstante, al proceder casi en su totalidad de dos registros, esta conclusión es poco generalizable.
+
+Cuando la prematuridad se calcula sin usar las etiquetas de clase (tomando la mediana de \emph{todos} los RR cercanos, en vez de solo los de latidos normales), su poder discriminante para los latidos V apenas cambia, pero para los S cae de forma notable: la causa principal es el registro 232, en el que casi el 80\,\% de los latidos son S, de modo que la mediana de todos los RR pasa a representar el propio ritmo de los latidos S. Al excluir ese registro, la prematuridad sin etiquetas recupera buena parte de su capacidad discriminante. Esto indica que reconocer latidos S por su prematuridad exige estimar correctamente el ritmo sinusal de fondo, lo cual resulta difícil cuando los latidos anómalos son muy frecuentes.
+
+\subsection{Consistencia entre pacientes}
+
+Un poder discriminante alto calculado con todos los latidos juntos puede deberse a que unos pocos registros concentran muchos latidos de una clase. Por ello se recalcula el poder discriminante \textbf{dentro de cada registro} (considerando solo los registros con al menos 20 latidos de la clase y 20 normales).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/04_consistencia_entre_registros.png}
+    \caption{Poder discriminante calculado registro a registro para los latidos S y V frente a los N.}
+    \label{fig:consistencia}
+\end{figure}
+
+La separación se mantiene paciente a paciente: para los latidos V, la mediana por registro del poder discriminante llega a 1,00 con la correlación con el latido dominante y a 0,98 con la frecuencia centroide; para los S, la prematuridad alcanza una mediana por registro de 0,99 dentro de cada paciente, aunque —como se ha visto— su estimación sin etiquetas es más sensible a la composición de cada registro.
+
+\subsection{Combinación de ritmo y forma}
+
+Cada característica por separado tiene limitaciones, pero ritmo y forma se complementan: los latidos S se separan mejor por el ritmo (prematuridad) y los V por la forma (correlación con el latido dominante).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{figuras/04_ritmo_frente_a_forma.png}
+    \caption{Prematuridad frente a correlación con el latido dominante, con todos los registros mezclados y en el registro 208 (que contiene latidos N, V y F).}
+    \label{fig:ritmo_forma}
+\end{figure}
+
+\subsection{Una regla de decisión sencilla}
+
+Para comprobar si estas características bastan, sin aprendizaje automático, para reconocer latidos anómalos se construye una regla de dos umbrales:
+
+\begin{enumerate}
+    \item Si \texttt{corr\_dominante} $< u_V$, el latido se clasifica como \textbf{V} (forma distinta de la habitual).
+    \item Si no, y \texttt{prematuridad} $< u_S$, el latido se clasifica como \textbf{S} (forma normal pero prematuro).
+    \item En otro caso, se clasifica como \textbf{N}.
+\end{enumerate}
+
+Para evitar evaluar el método con los mismos pacientes empleados para ajustarlo, los umbrales se eligen con los registros de la \textbf{serie 100} (maximizando el índice de Youden, $\text{sensibilidad}+\text{especificidad}-1$) y se evalúan con los registros de la \textbf{serie 200}, correspondientes a pacientes distintos.
+
+\begin{table}[htbp]
+\centering
+\caption{Sensibilidad y valor predictivo positivo de la regla de dos umbrales, evaluada en la serie 200 (pacientes no usados para el ajuste).}
+\label{tab:regla_sencilla}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{>{\bfseries}l X X X}
+\toprule
+ & N & S & V \\
+\midrule
+Sensibilidad & 0,848 & 0,313 & 0,988 \\
+Valor predictivo positivo & 0,957 & 0,140 & 0,625 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+La regla detecta el 98,8\,\% de los latidos V de pacientes nuevos a partir de un único umbral sobre la correlación con el latido dominante, aunque con un valor predictivo positivo moderado (62,5\,\%). Para los latidos S la sensibilidad es baja (31,3\,\%), con numerosos falsos positivos. El análisis de los errores muestra que:
+
+\begin{itemize}
+    \item Los latidos N clasificados erróneamente como \textbf{S} se concentran en registros con \textbf{fibrilación auricular}, donde el ritmo es irregular de por sí y muchos latidos normales llegan ``antes de tiempo'' respecto a la mediana local, pareciendo prematuros.
+    \item Los latidos N clasificados erróneamente como \textbf{V} se concentran en registros cuyos latidos normales presentan \textbf{dos morfologías distintas} (por ejemplo, alternancia con bloqueo de rama o preexcitación intermitente) o con ritmos cambiantes y mucho ruido, de modo que el ``latido dominante'' es una mezcla y ninguna de las dos formas se le parece del todo.
+\end{itemize}
+
+Cabe señalar que el índice de Youden no tiene en cuenta que los latidos N son mucho más numerosos que los anómalos, lo que favorece umbrales con muchos falsos positivos; una regla más elaborada debería ponderar este desequilibrio de clases.
+
+\subsection{Conclusiones}
+
+\begin{itemize}
+    \item Los latidos \textbf{V} son los más fáciles de reconocer a partir de características de forma y frecuencia, y la separación se mantiene dentro de cada paciente.
+    \item Los latidos \textbf{S} apenas se distinguen por su forma (comparten el QRS con los N) y dependen casi por completo del ritmo, lo que exige estimar bien el ritmo sinusal de fondo.
+    \item Los latidos \textbf{F} son intermedios entre N y V; al proceder casi en su totalidad de dos registros, las conclusiones sobre esta clase son poco generalizables.
+    \item Comparar entre pacientes distintos (ajuste en la serie 100, evaluación en la serie 200) es imprescindible para obtener una estimación realista del rendimiento, ya que las cifras calculadas con todos los latidos mezclados pueden ser optimistas si unos pocos registros concentran la mayoría de los latidos de una clase.
+\end{itemize}
+
+\section*{Conclusión general}
+\addcontentsline{toc}{section}{Conclusión general}
+
+Este trabajo ha permitido recorrer el ciclo completo de análisis de una señal biomédica real: desde la comprensión de su origen fisiológico (Sección~\ref{sec:marco_teorico}) hasta la obtención de características cuantitativas capaces de discriminar entre tipos de latido (Sección~\ref{sec:caracteristicas}), pasando por la identificación y eliminación de artefactos (Sección~\ref{sec:preprocesamiento}) y la segmentación y comparación de las clases en el dominio del tiempo y de la frecuencia (Sección~\ref{sec:segmentacion}).
+
+Respecto a los objetivos planteados al inicio del documento:
+
+\begin{enumerate}
+    \item Se ha desarrollado una comprensión de las características principales del ECG, identificando la morfología P-QRS-T, su correspondencia con la actividad eléctrica del corazón y las diferencias relevantes entre un ECG clínico de 12 derivaciones y los registros de 2 canales de las bases MIT-BIH empleadas.
+    \item Se ha comprobado la utilidad de las técnicas de \emph{Señales y Sistemas} —periodograma, espectrograma, autocorrelación y FFT— tanto para la fase de preprocesamiento (identificación de la deriva de línea base y de la interferencia de red, diseño de filtros Butterworth de fase cero) como para el análisis de las arritmias en sí: la autocorrelación distingue ritmos regulares, patrones repetitivos (bigeminismo/trigeminismo) e irregulares (fibrilación auricular); el espectro de cada latido separa claramente los latidos ventriculares, con QRS ancho y energía concentrada en frecuencias bajas, de los normales.
+    \item Se ha constatado tanto el potencial como las limitaciones del procesamiento de señales aplicado a datos biomédicos reales. Por un lado, unas pocas características sencillas (prematuridad del ritmo y correlación de forma con el latido dominante del paciente) bastan para separar razonablemente bien los latidos ventriculares y, en menor medida, los supraventriculares, incluso evaluando con pacientes distintos de los usados para ajustar los umbrales. Por otro lado, se ha visto que esta capacidad de discriminación depende fuertemente del paciente (un mismo umbral no funciona igual de bien en todos los registros), de la composición de cada registro (por ejemplo, un ritmo sinusal irregular de fondo, como el de la fibrilación auricular, puede hacer que latidos normales parezcan prematuros) y de que los latidos normales del propio paciente tengan una morfología consistente (los registros con dos morfologías normales distintas, o con preexcitación intermitente, generan falsos positivos). Estas observaciones son coherentes con las limitaciones señaladas en la literatura sobre la base MIT-BIH, y refuerzan la necesidad de evaluar cualquier método de detección con pacientes no usados durante su ajuste.
+\end{enumerate}
+
+En definitiva, el trabajo confirma que, aunque una arritmia es en última instancia un diagnóstico clínico, buena parte de la información que lo sustenta —la regularidad del ritmo y la morfología del latido— es accesible mediante herramientas clásicas de procesamiento de señales, y que su principal dificultad no es tanto el cálculo de las características como la variabilidad entre pacientes y registros.
+
+\section*{Referencias}
+\addcontentsline{toc}{section}{Referencias}
+
+\begin{itemize}
+    \item[{[1]}] Moody, G.~B., \& Mark, R.~G. (2001). \emph{MIT-BIH Arrhythmia Database}. PhysioNet. \url{https://physionet.org/content/mitdb/1.0.0/}
+    \item[{[2]}] Goldberger, A.~L. et al. (2000). \emph{MIT-BIH Normal Sinus Rhythm Database}. PhysioNet. \url{https://physionet.org/content/nsrdb/1.0.0/}
+    \item[{[3]}] Mohd Apandi, Z.~F., \& Ikeura, R. (2018). \emph{Arrhythmia Detection using MIT-BIH Dataset: A Review}. IEEE. \url{https://ieeexplore.ieee.org/document/8477620}
+    \item[{[4]}] Asignatura \emph{Señales y Sistemas}, Universidad de León. \emph{Propuestas de trabajo, curso 2026--2027}. Propuesta 5: Detección de Arritmias en Señales ECG.
+    \item[{[5]}] Virtanen, P. et al. (2020). \emph{SciPy 1.0: Fundamental Algorithms for Scientific Computing in Python}. Nature Methods, 17, 261--272. (Librería \texttt{scipy.signal}, empleada para el filtrado, los periodogramas, los espectrogramas y la autocorrelación.)
+\end{itemize}
+
+\end{document}
