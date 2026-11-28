@@ -1,0 +1,15 @@
+# Python / Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Datos: ya están subidos al repositorio. Si preferís no versionarlos
+# (se pueden volver a descargar con el notebook 1), descomentad la línea
+# siguiente y ejecutad: git rm -r --cached datos
+# datos/
